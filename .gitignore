@@ -2,3 +2,6 @@
 /.ci-compiler/
 /.ci-http/
 .DS_Store
+*.beam
+*.ez
+erl_crash.dump
