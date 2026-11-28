@@ -6,6 +6,8 @@
 
 Typed OTP processes, servers, state machines, supervisors, applications, and ETS tables for Pooka.
 
+## Installation
+
 ```sh
 pooka add pooka_otp
 ```
