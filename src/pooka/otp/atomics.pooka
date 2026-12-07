@@ -1,0 +1,146 @@
+//// A counter many processes can change at once without a server in between.
+////
+//// Each operation is one atomic step on a 64-bit signed integer, visible at
+//// once to every process on the node that holds the counter. Use it for
+//// limits and tallies on hot paths: requests in flight, bytes reserved, jobs
+//// started. Values wrap around past the 64-bit limits instead of growing.
+////
+//// A counter lives as long as some process still holds it. It cannot be sent
+//// to another node.
+////
+//// ```pooka
+//// import pooka/otp/atomics
+////
+//// let running = atomics.counter()
+//// assert running.add_get(1) == 1
+//// assert running.add_get(-1) == 0
+//// ```
+
+// SPDX-License-Identifier: Apache-2.0
+
+module atomics
+
+external _Ffi from erlang "pooka_otp_atomics" {
+  create() -> _Cell
+
+  get(cell: _Cell) -> Int
+
+  put(cell: _Cell, value: Int) -> Nil
+
+  add(cell: _Cell, amount: Int) -> Nil
+
+  add_get(cell: _Cell, amount: Int) -> Int
+
+  exchange(cell: _Cell, value: Int) -> Int
+
+  compare_exchange(cell: _Cell, expected: Int, value: Int) -> Result(Nil, Int)
+}
+
+class _Cell {}
+
+/// One shared, atomic integer, starting at zero.
+class Counter {
+  let _cell: _Cell
+
+  new(cell: _Cell) {
+    self._cell = cell
+  }
+
+  /// The current value.
+  ///
+  /// ```pooka
+  /// import pooka/otp/atomics
+  ///
+  /// assert atomics.counter().get() == 0
+  /// ```
+  get() -> Int {
+    _Ffi.get(_cell)
+  }
+
+  /// Set the value.
+  ///
+  /// ```pooka
+  /// import pooka/otp/atomics
+  ///
+  /// let limit = atomics.counter()
+  /// limit.set(10)
+  /// assert limit.get() == 10
+  /// ```
+  set(value: Int) -> Nil {
+    _Ffi.put(_cell, value)
+  }
+
+  /// Add `amount`, which may be negative.
+  ///
+  /// ```pooka
+  /// import pooka/otp/atomics
+  ///
+  /// let bytes = atomics.counter()
+  /// bytes.add(512)
+  /// bytes.add(-12)
+  /// assert bytes.get() == 500
+  /// ```
+  add(amount: Int) -> Nil {
+    _Ffi.add(_cell, amount)
+  }
+
+  /// Add `amount` and return the new value, in one step: no other process
+  /// can change the counter in between. Use it to take a place under a limit.
+  ///
+  /// ```pooka
+  /// import pooka/otp/atomics
+  ///
+  /// let running = atomics.counter()
+  /// let admitted = match running.add_get(1) <= 8 {
+  ///   True -> True
+  ///   False -> {
+  ///     running.add(-1)
+  ///     False
+  ///   }
+  /// }
+  /// assert admitted
+  /// ```
+  add_get(amount: Int) -> Int {
+    _Ffi.add_get(_cell, amount)
+  }
+
+  /// Set a new value and return the one it replaced, in one step.
+  ///
+  /// ```pooka
+  /// import pooka/otp/atomics
+  ///
+  /// let used = atomics.counter()
+  /// used.set(70)
+  /// assert used.exchange(0) == 70
+  /// assert used.get() == 0
+  /// ```
+  exchange(value: Int) -> Int {
+    _Ffi.exchange(_cell, value)
+  }
+
+  /// Set `value` only if the counter still holds `expected`. On success the
+  /// result is `Ok(Nil)`; otherwise it is `Error` with the value found, and
+  /// nothing changes.
+  ///
+  /// ```pooka
+  /// import pooka/otp/atomics
+  ///
+  /// let state = atomics.counter()
+  /// assert state.compare_exchange(0, 1) == Ok(Nil)
+  /// assert state.compare_exchange(0, 2) == Error(1)
+  /// ```
+  compare_exchange(expected: Int, value: Int) -> Result(Nil, Int) {
+    _Ffi.compare_exchange(_cell, expected, value)
+  }
+}
+
+/// A new counter holding zero.
+///
+/// ```pooka
+/// import pooka/otp/atomics
+///
+/// assert atomics.counter().get() == 0
+/// ```
+counter() -> Counter {
+  Counter(_Ffi.create())
+}

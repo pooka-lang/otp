@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add `pooka/otp/atomics`: a shared 64-bit `Counter` with `get`, `set`, `add`, `add_get`, `exchange` and `compare_exchange`, safe to update from many processes at once.
+
 ## 1.2.0 - 2026-11-22
 
 - Add typed `gen_statem` processes with supervisor integration, postponed events, and OTP timers.
