@@ -174,3 +174,28 @@ main() {
 - A stored value outlives the process that stored it. Erase it when it is no longer needed.
 
 [Persistent API](module-pooka@otp@persistent.html)
+
+## Process groups
+
+Use `pooka/otp/group` to send one message to every process that joined a topic, on this node or any connected one. A `Group(m)` is a family of topics carrying messages of type `m`. Make it once with `new` and pass it to publishers and listeners. A member reads every topic of a group from one subject, `inbox`.
+
+```pooka
+module main
+
+import pooka/otp
+import pooka/otp/group
+
+main() {
+  let rooms: group.Group(String) = group.new("rooms")
+  group.join(rooms, "lobby")
+  assert group.broadcast(rooms, "lobby", "hello") == 1
+  assert otp.receive(group.inbox(rooms), 1000) == Some("hello")
+  group.leave(rooms, "lobby")
+}
+```
+
+- A process that exits leaves its topics on its own. Joining twice is the same as joining once.
+- Use `broadcast_within` to skip local members whose mailboxes already hold too many messages. The skipped members come back in `Delivery.slow`, so you decide what happens to a client that fell behind.
+- Groups use OTP's `pg`. Each node starts the service the first time it uses a group, and members on another node appear once that node has used it too.
+
+[Group API](module-pooka@otp@group.html)
