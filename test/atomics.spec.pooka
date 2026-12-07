@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: Apache-2.0
+
+module atomics_test
+
+import pooka/list
+import pooka/otp
+import pooka/otp/atomics
+
+// Start `count` processes running `work(index)`, and wait for them all.
+_together(count: Int, work: fn(Int) -> a) -> List(a) {
+  let done: otp.Subject(a) = otp.new_subject()
+  list.each(list.range(0, count), fn(index) {
+    let _ = otp.spawn(fn() { otp.send(done, work(index)) })
+    Nil
+  })
+  list.map(list.range(0, count), fn(_) {
+    let assert Some(result) = otp.receive(done, 10000)
+    result
+  })
+}
+
+test "a counter starts at zero and keeps what it is given" {
+  let counter = atomics.counter()
+  assert counter.get() == 0
+  counter.set(41)
+  counter.add(1)
+  assert counter.get() == 42
+  counter.add(-50)
+  assert counter.get() == -8
+  assert counter.add_get(8) == 0
+  assert counter.exchange(7) == 0
+  assert counter.get() == 7
+}
+
+test "compare_exchange changes only an expected value" {
+  let counter = atomics.counter()
+  assert counter.compare_exchange(0, 5) == Ok(Nil)
+  assert counter.compare_exchange(0, 9) == Error(5)
+  assert counter.get() == 5
+  assert counter.compare_exchange(5, -1) == Ok(Nil)
+  assert counter.get() == -1
+}
+
+test "counters are independent" {
+  let first = atomics.counter()
+  let second = atomics.counter()
+  first.set(3)
+  assert second.get() == 0
+}
+
+test "concurrent additions are never lost" {
+  let counter = atomics.counter()
+  let _ = _together(50, fn(_) {
+    list.each(list.range(0, 1000), fn(_) { counter.add(1) })
+  })
+  assert counter.get() == 50000
+}
+
+test "add_get hands out every number exactly once" {
+  let counter = atomics.counter()
+  let taken = _together(40, fn(_) {
+    list.map(list.range(0, 250), fn(_) { counter.add_get(1) })
+  })
+  let all = list.sort(list.flatten(taken))
+  assert all == list.range(1, 10001)
+}
+
+test "only one process wins a compare_exchange race" {
+  let counter = atomics.counter()
+  let results = _together(64, fn(index) {
+    counter.compare_exchange(0, index + 1)
+  })
+  let winners = list.filter(results, fn(result) { result == Ok(Nil) })
+  assert list.length(winners) == 1
+  let winner = counter.get()
+  assert list.all(results, fn(result) {
+    result == Ok(Nil) || result == Error(winner)
+  })
+}
+
+test "a limit admits exactly as many as it allows" {
+  let running = atomics.counter()
+  let admitted = _together(100, fn(_) {
+    match running.add_get(1) <= 10 {
+      True -> True
+      False -> {
+        running.add(-1)
+        False
+      }
+    }
+  })
+  assert list.length(list.filter(admitted, fn(found) { found })) == 10
+  assert running.get() == 10
+}
+
+test "values wrap around at the 64-bit limits" {
+  let counter = atomics.counter()
+  let largest = 9223372036854775807
+  let smallest = -9223372036854775808
+  counter.set(largest)
+  assert counter.add_get(1) == smallest
+  assert counter.add_get(-1) == largest
+  counter.set(largest + 1)
+  assert counter.get() == smallest
+  counter.set(0)
+  counter.add(largest * 2 + 2)
+  assert counter.get() == 0
+  assert counter.exchange(smallest - 1) == 0
+  assert counter.get() == largest
+}

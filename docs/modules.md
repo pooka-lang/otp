@@ -125,3 +125,28 @@ main() {
 - The creating process owns the table. When it exits, ETS deletes the table unless a live heir inherits it. Use `set_heir` to arrange inheritance or `give_away` to transfer ownership immediately.
 
 [ETS API](module-pooka@otp@ets.html)
+
+## Atomic counters
+
+Use `pooka/otp/atomics` for an integer that many processes update at once without a server in between. Each operation is one atomic step on a 64-bit signed value, and every process on the node sees it at once.
+
+```pooka
+module main
+
+import pooka/otp/atomics
+
+main() {
+  let running = atomics.counter()
+  let admitted = running.add_get(1) <= 8
+  assert admitted
+  running.add(-1)
+  assert running.compare_exchange(0, 5) == Ok(Nil)
+  assert running.exchange(0) == 5
+}
+```
+
+- Use `add_get` to take a place under a limit: the new value comes back in the same step, so two processes cannot both see the last free place. Give the place back with `add(-1)`.
+- Use `exchange` to read and reset a tally, and `compare_exchange` to change a value only when it still holds what you expect.
+- Values wrap around past the 64-bit limits. A counter cannot be sent to another node.
+
+[Atomics API](module-pooka@otp@atomics.html)
