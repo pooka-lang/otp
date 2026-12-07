@@ -9,11 +9,15 @@
 //// to another node.
 ////
 //// ```pooka
+//// module main
+////
 //// import pooka/otp/atomics
 ////
-//// let running = atomics.counter()
-//// assert running.add_get(1) == 1
-//// assert running.add_get(-1) == 0
+//// main() {
+////   let running = atomics.counter()
+////   assert running.add_get(1) == 1
+////   assert running.add_get(-1) == 0
+//// }
 //// ```
 
 // SPDX-License-Identifier: Apache-2.0
@@ -49,9 +53,13 @@ class Counter {
   /// The current value.
   ///
   /// ```pooka
+  /// module main
+  ///
   /// import pooka/otp/atomics
   ///
-  /// assert atomics.counter().get() == 0
+  /// main() {
+  ///   assert atomics.counter().get() == 0
+  /// }
   /// ```
   get() -> Int {
     _Ffi.get(_cell)
@@ -60,11 +68,15 @@ class Counter {
   /// Set the value.
   ///
   /// ```pooka
+  /// module main
+  ///
   /// import pooka/otp/atomics
   ///
-  /// let limit = atomics.counter()
-  /// limit.set(10)
-  /// assert limit.get() == 10
+  /// main() {
+  ///   let limit = atomics.counter()
+  ///   limit.set(10)
+  ///   assert limit.get() == 10
+  /// }
   /// ```
   set(value: Int) -> Nil {
     _Ffi.put(_cell, value)
@@ -73,12 +85,16 @@ class Counter {
   /// Add `amount`, which may be negative.
   ///
   /// ```pooka
+  /// module main
+  ///
   /// import pooka/otp/atomics
   ///
-  /// let bytes = atomics.counter()
-  /// bytes.add(512)
-  /// bytes.add(-12)
-  /// assert bytes.get() == 500
+  /// main() {
+  ///   let bytes = atomics.counter()
+  ///   bytes.add(512)
+  ///   bytes.add(-12)
+  ///   assert bytes.get() == 500
+  /// }
   /// ```
   add(amount: Int) -> Nil {
     _Ffi.add(_cell, amount)
@@ -88,17 +104,21 @@ class Counter {
   /// can change the counter in between. Use it to take a place under a limit.
   ///
   /// ```pooka
+  /// module main
+  ///
   /// import pooka/otp/atomics
   ///
-  /// let running = atomics.counter()
-  /// let admitted = match running.add_get(1) <= 8 {
-  ///   True -> True
-  ///   False -> {
-  ///     running.add(-1)
-  ///     False
+  /// main() {
+  ///   let running = atomics.counter()
+  ///   let admitted = match running.add_get(1) <= 8 {
+  ///     True -> True
+  ///     False -> {
+  ///       running.add(-1)
+  ///       False
+  ///     }
   ///   }
+  ///   assert admitted
   /// }
-  /// assert admitted
   /// ```
   add_get(amount: Int) -> Int {
     _Ffi.add_get(_cell, amount)
@@ -107,12 +127,16 @@ class Counter {
   /// Set a new value and return the one it replaced, in one step.
   ///
   /// ```pooka
+  /// module main
+  ///
   /// import pooka/otp/atomics
   ///
-  /// let used = atomics.counter()
-  /// used.set(70)
-  /// assert used.exchange(0) == 70
-  /// assert used.get() == 0
+  /// main() {
+  ///   let used = atomics.counter()
+  ///   used.set(70)
+  ///   assert used.exchange(0) == 70
+  ///   assert used.get() == 0
+  /// }
   /// ```
   exchange(value: Int) -> Int {
     _Ffi.exchange(_cell, value)
@@ -123,11 +147,15 @@ class Counter {
   /// nothing changes.
   ///
   /// ```pooka
+  /// module main
+  ///
   /// import pooka/otp/atomics
   ///
-  /// let state = atomics.counter()
-  /// assert state.compare_exchange(0, 1) == Ok(Nil)
-  /// assert state.compare_exchange(0, 2) == Error(1)
+  /// main() {
+  ///   let state = atomics.counter()
+  ///   assert state.compare_exchange(0, 1) == Ok(Nil)
+  ///   assert state.compare_exchange(0, 2) == Error(1)
+  /// }
   /// ```
   compare_exchange(expected: Int, value: Int) -> Result(Nil, Int) {
     _Ffi.compare_exchange(_cell, expected, value)
@@ -137,9 +165,13 @@ class Counter {
 /// A new counter holding zero.
 ///
 /// ```pooka
+/// module main
+///
 /// import pooka/otp/atomics
 ///
-/// assert atomics.counter().get() == 0
+/// main() {
+///   assert atomics.counter().get() == 0
+/// }
 /// ```
 counter() -> Counter {
   Counter(_Ffi.create())
