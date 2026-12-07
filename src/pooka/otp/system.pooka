@@ -1,0 +1,384 @@
+//// What the running BEAM can tell you about itself: versions, memory, load,
+//// processes and loaded applications.
+////
+//// Every function reads the current state once and returns plain values, so
+//// a dashboard or a health check can show them without touching Erlang.
+//// Process details never include a process's state, messages or arguments.
+////
+//// ```pooka
+//// module main
+////
+//// import pooka/otp/system
+////
+//// main() {
+////   let memory = system.memory()
+////   assert memory.total >= memory.processes
+////   echo system.release().otp
+//// }
+//// ```
+
+// SPDX-License-Identifier: Apache-2.0
+
+module system
+
+external _Ffi from erlang "pooka_otp_system" {
+  release() -> #(String, String)
+
+  node_name() -> String
+
+  uptime() -> Int
+
+  schedulers() -> Int
+
+  logical_processors() -> Option(Int)
+
+  counts() -> #(Int, Int, Int, Int, Int, Int, Int, Int)
+
+  memory() -> #(Int, Int, Int, Int, Int, Int, Int)
+
+  load() -> #(Int, Int, Int, Int, Int, Int)
+
+  processes() -> List(Pid)
+
+  process_info(
+    pid: Pid,
+  ) -> Option(#(String, Int, Int, Int, String, String))
+
+  applications() -> List(#(String, String, String))
+
+  application_version(name: String) -> Option(String)
+
+  private_directory(name: String) -> Option(String)
+
+  script_path() -> Option(String)
+}
+
+/// The Erlang/OTP release, such as `"29"`, and the runtime (ERTS) version.
+class Release(otp: String, erts: String)
+
+/// How many of each kind of runtime resource exist, with the node's limit.
+class Counts(
+  processes: Int,
+  process_limit: Int,
+  ports: Int,
+  port_limit: Int,
+  atoms: Int,
+  atom_limit: Int,
+  ets_tables: Int,
+  ets_limit: Int,
+)
+
+/// Memory the runtime has allocated, in bytes. `total` is `processes` plus
+/// `system`; `binary`, `ets`, `atom` and `code` are parts of `system`.
+class Memory(
+  total: Int,
+  processes: Int,
+  system: Int,
+  binary: Int,
+  ets: Int,
+  atom: Int,
+  code: Int,
+)
+
+/// Work done since the node started: processes waiting to run right now,
+/// reductions (units of work), garbage collections, bytes those collections
+/// reclaimed, and bytes read and written through ports.
+class Load(
+  run_queue: Int,
+  reductions: Int,
+  garbage_collections: Int,
+  reclaimed_bytes: Int,
+  input_bytes: Int,
+  output_bytes: Int,
+)
+
+/// One process, as a dashboard may show it: its registered name, or the
+/// function it was started with; its memory in bytes; its reductions; how
+/// many messages wait in its mailbox; its status, such as `"waiting"` or
+/// `"running"`; and the function it is in now, as `module:function/arity`.
+class ProcessInfo(
+  pid: Pid,
+  name: String,
+  memory: Int,
+  reductions: Int,
+  queue: Int,
+  status: String,
+  current: String,
+)
+
+/// A running OTP application: its name, description and version.
+class Application(name: String, description: String, version: String)
+
+/// The OTP release and runtime version.
+///
+/// ```pooka
+/// module main
+///
+/// import pooka/otp/system
+///
+/// main() {
+///   let release = system.release()
+///   assert release.otp != ""
+///   assert release.erts != ""
+/// }
+/// ```
+release() -> Release {
+  let #(otp, erts) = _Ffi.release()
+  Release(otp, erts)
+}
+
+/// This node's name, such as `"app@host"`, or `"nonode@nohost"` when
+/// distribution is off.
+///
+/// ```pooka
+/// module main
+///
+/// import pooka/otp/system
+///
+/// main() {
+///   echo system.node_name()
+/// }
+/// ```
+node_name() -> String {
+  _Ffi.node_name()
+}
+
+/// Milliseconds since the node started.
+///
+/// ```pooka
+/// module main
+///
+/// import pooka/otp/system
+///
+/// main() {
+///   assert system.uptime() >= 0
+/// }
+/// ```
+uptime() -> Int {
+  _Ffi.uptime()
+}
+
+/// How many schedulers are running Pooka code: usually one per core.
+///
+/// ```pooka
+/// module main
+///
+/// import pooka/otp/system
+///
+/// main() {
+///   assert system.schedulers() >= 1
+/// }
+/// ```
+schedulers() -> Int {
+  _Ffi.schedulers()
+}
+
+/// How many logical processors this node may use, when the system says.
+///
+/// ```pooka
+/// module main
+///
+/// import pooka/otp/system
+///
+/// main() {
+///   echo system.logical_processors()
+/// }
+/// ```
+logical_processors() -> Option(Int) {
+  _Ffi.logical_processors()
+}
+
+/// Processes, ports, atoms and ETS tables in use, and their limits.
+///
+/// ```pooka
+/// module main
+///
+/// import pooka/otp/system
+///
+/// main() {
+///   let counts = system.counts()
+///   assert counts.processes <= counts.process_limit
+/// }
+/// ```
+counts() -> Counts {
+  let #(
+    processes,
+    process_limit,
+    ports,
+    port_limit,
+    atoms,
+    atom_limit,
+    ets,
+    ets_limit
+  ) = _Ffi.counts()
+  Counts(
+    processes,
+    process_limit,
+    ports,
+    port_limit,
+    atoms,
+    atom_limit,
+    ets,
+    ets_limit,
+  )
+}
+
+/// Memory in use, by kind.
+///
+/// ```pooka
+/// module main
+///
+/// import pooka/otp/system
+///
+/// main() {
+///   let memory = system.memory()
+///   assert memory.total == memory.processes + memory.system
+/// }
+/// ```
+memory() -> Memory {
+  let #(total, processes, system, binary, ets, atom, code) = _Ffi.memory()
+  Memory(total, processes, system, binary, ets, atom, code)
+}
+
+/// Work done since the node started.
+///
+/// ```pooka
+/// module main
+///
+/// import pooka/otp/system
+///
+/// main() {
+///   assert system.load().reductions > 0
+/// }
+/// ```
+load() -> Load {
+  let #(queue, reductions, collections, reclaimed, input, output) = _Ffi.load()
+  Load(queue, reductions, collections, reclaimed, input, output)
+}
+
+/// Every process on this node.
+///
+/// ```pooka
+/// module main
+///
+/// import pooka/list
+/// import pooka/otp
+/// import pooka/otp/system
+///
+/// main() {
+///   assert list.contains(system.processes(), otp.me())
+/// }
+/// ```
+processes() -> List(Pid) {
+  _Ffi.processes()
+}
+
+/// What a dashboard may show about a process on this node, or `None` once it
+/// has exited.
+///
+/// ```pooka
+/// module main
+///
+/// import pooka/otp
+/// import pooka/otp/system
+///
+/// main() {
+///   let assert Some(me) = system.process_info(otp.me())
+///   assert me.pid == otp.me()
+///   assert me.memory > 0
+/// }
+/// ```
+process_info(pid: Pid) -> Option(ProcessInfo) {
+  match _Ffi.process_info(pid) {
+    Some(#(name, memory, reductions, queue, status, current)) -> Some(
+      ProcessInfo(pid, name, memory, reductions, queue, status, current),
+    )
+    None -> None
+  }
+}
+
+/// The OTP applications running on this node.
+///
+/// ```pooka
+/// module main
+///
+/// import pooka/list
+/// import pooka/otp/system
+///
+/// main() {
+///   let names = list.map(system.applications(), fn(app: system.Application) { app.name })
+///   assert list.contains(names, "kernel")
+/// }
+/// ```
+applications() -> List(Application) {
+  _map(_Ffi.applications(), [])
+}
+
+_map(found: List(#(String, String, String)), done: List(Application)) -> List(
+  Application,
+) {
+  match found {
+    [#(name, description, version), ..rest] -> _map(rest, [
+      Application(name, description, version),
+      ..done
+    ])
+    [] -> _reverse(done, [])
+  }
+}
+
+_reverse(items: List(a), done: List(a)) -> List(a) {
+  match items {
+    [first, ..rest] -> _reverse(rest, [first, ..done])
+    [] -> done
+  }
+}
+
+/// The version of the application `name`, loading its description if it is
+/// installed but not loaded, or `None` when there is no such application.
+///
+/// ```pooka
+/// module main
+///
+/// import pooka/otp/system
+///
+/// main() {
+///   let assert Some(_) = system.application_version("kernel")
+///   assert system.application_version("no_such_application") == None
+/// }
+/// ```
+application_version(name: String) -> Option(String) {
+  _Ffi.application_version(name)
+}
+
+/// The `priv` directory of the installed application `name`, where a package
+/// keeps files it ships, or `None` when it has none.
+///
+/// ```pooka
+/// module main
+///
+/// import pooka/otp/system
+///
+/// main() {
+///   let assert Some(_) = system.private_directory("kernel")
+///   assert system.private_directory("no_such_application") == None
+/// }
+/// ```
+private_directory(name: String) -> Option(String) {
+  _Ffi.private_directory(name)
+}
+
+/// The path of the escript this program runs from, or `None` when it is not
+/// an escript (for example under `pooka run`).
+///
+/// ```pooka
+/// module main
+///
+/// import pooka/otp/system
+///
+/// main() {
+///   echo system.script_path()
+/// }
+/// ```
+script_path() -> Option(String) {
+  _Ffi.script_path()
+}

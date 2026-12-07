@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: Apache-2.0
+
+module system_test
+
+import pooka/int
+import pooka/list
+import pooka/otp
+import pooka/otp/system
+import pooka/string
+
+external _Peer from erlang "pooka_otp_distribution_test" {
+  with_peer(work: fn(Pid) -> a) -> a
+
+  create(peer: Pid, factory: fn() -> a) -> a
+}
+
+test "the release and node describe this runtime" {
+  let release = system.release()
+  assert release.otp != ""
+  assert string.contains(release.erts, ".")
+  assert string.contains(system.node_name(), "@")
+  assert system.schedulers() >= 1
+  match system.logical_processors() {
+    Some(count) -> assert count >= 1
+    None -> Nil
+  }
+}
+
+test "uptime and load only grow" {
+  let first = system.uptime()
+  let before = system.load()
+  let _ = list.fold(list.range(0, 100000), 0, fn(total, value) {
+    total + value
+  })
+  otp.sleep(5)
+  let after = system.load()
+  assert system.uptime() >= first
+  assert after.reductions >= before.reductions
+  assert after.garbage_collections >= before.garbage_collections
+  assert after.input_bytes >= before.input_bytes
+  assert after.run_queue >= 0
+}
+
+test "counts stay within their limits and follow new processes" {
+  let before = system.counts()
+  assert before.processes > 0 && before.processes <= before.process_limit
+  assert before.atoms > 0 && before.atoms <= before.atom_limit
+  assert before.ports <= before.port_limit
+  assert before.ets_tables <= before.ets_limit
+  let waiting = list.map(list.range(0, 20), fn(_) {
+    otp.spawn(fn() { otp.sleep_forever() })
+  })
+  assert system.counts().processes >= before.processes + 20
+  list.each(waiting, otp.kill)
+}
+
+test "memory adds up" {
+  let memory = system.memory()
+  assert memory.total == memory.processes + memory.system
+  assert memory.binary + memory.ets + memory.atom + memory.code <= memory.system
+  assert memory.code > 0
+}
+
+test "process details name a process without showing its state" {
+  let assert Some(me) = system.process_info(otp.me())
+  assert me.pid == otp.me()
+  assert me.memory > 0
+  assert me.reductions > 0
+  assert me.status == "running"
+  assert string.contains(me.current, ":")
+  let assert Some(kernel) = list.find_map(system.processes(), fn(pid) {
+    match system.process_info(pid) {
+      Some(found) if found.name == "kernel_sup" -> Some(found)
+      _ -> None
+    }
+  })
+  assert kernel.status == "waiting"
+}
+
+test "a backlog shows in the queue length" {
+  let ready: otp.Subject(otp.Subject(Int)) = otp.new_subject()
+  let sleeper = otp.spawn(fn() {
+    let mine: otp.Subject(Int) = otp.new_subject()
+    otp.send(ready, mine)
+    otp.sleep_forever()
+  })
+  let assert Some(target) = otp.receive(ready, 5000)
+  list.each(list.range(0, 25), fn(value) { otp.send(target, value) })
+  let assert Some(found) = system.process_info(sleeper)
+  assert found.queue == 25
+  assert list.contains(system.processes(), sleeper)
+  otp.kill(sleeper)
+  otp.sleep(20)
+  assert system.process_info(sleeper) == None
+  assert !list.contains(system.processes(), sleeper)
+}
+
+test "a process on another node is not described" {
+  _Peer.with_peer(fn(peer) {
+    let remote = _Peer.create(peer, fn() {
+      otp.spawn(fn() { otp.sleep_forever() })
+    })
+    assert system.process_info(remote) == None
+  })
+}
+
+test "applications, versions and private directories" {
+  let names = list.map(system.applications(), fn(app: system.Application) {
+    app.name
+  })
+  assert list.contains(names, "kernel")
+  assert list.contains(names, "stdlib")
+  let assert Some(kernel) = list.find(
+    system.applications(),
+    fn(app: system.Application) {
+      app.name == "kernel"
+    }
+  )
+  assert system.application_version("kernel") == Some(kernel.version)
+  // Installed but not started: its version is still found.
+  let assert Some(_) = system.application_version("runtime_tools")
+  let assert Some(directory) = system.private_directory("kernel")
+  assert string.ends_with(directory, "priv")
+  assert system.application_version("ok") == None
+  assert system.private_directory("ok") == None
+}
+
+test "unknown application names never create atoms" {
+  let before = system.counts().atoms
+  loop index in list.range(0, 200) {
+    let name = "pooka_otp_never_an_application_" + int.to_string(index)
+    assert system.application_version(name) == None
+    assert system.private_directory(name) == None
+  }
+  assert system.counts().atoms - before < 50
+}
+
+test "the script path, when there is one, is absolute" {
+  match system.script_path() {
+    Some(path) -> assert string.starts_with(path, "/")
+    None -> Nil
+  }
+}
+
+test "names that cannot be applications are refused" {
+  loop name in ["", "Kernel", "../kernel", "kernel.app", "ker nel", "kérnel"] {
+    assert system.application_version(name) == None
+    assert system.private_directory(name) == None
+  }
+}
