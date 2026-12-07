@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: Apache-2.0
+
+module persistent_test
+
+import pooka/list
+import pooka/otp
+import pooka/otp/persistent
+
+test "a slot is empty until a value is stored" {
+  let slot: persistent.Slot(String) = persistent.slot("empty")
+  assert slot.get() == None
+  assert slot.label == "empty"
+  slot.put("first")
+  assert slot.get() == Some("first")
+  slot.put("second")
+  assert slot.get() == Some("second")
+  assert slot.erase()
+  assert slot.get() == None
+  assert !slot.erase()
+}
+
+test "slots with the same label never share a value" {
+  let first: persistent.Slot(Int) = persistent.slot("same")
+  let second: persistent.Slot(Int) = persistent.slot("same")
+  first.put(1)
+  second.put(2)
+  assert first.get() == Some(1)
+  assert second.get() == Some(2)
+  assert first.erase()
+  assert second.get() == Some(2)
+  assert second.erase()
+}
+
+test "None and nested options are stored as values" {
+  let slot: persistent.Slot(Option(Int)) = persistent.slot("optional")
+  slot.put(None)
+  assert slot.get() == Some(None)
+  slot.put(Some(3))
+  assert slot.get() == Some(Some(3))
+  assert slot.erase()
+}
+
+test "every process reads the stored value" {
+  let slot: persistent.Slot(List(Int)) = persistent.slot("shared")
+  slot.put([1, 2, 3])
+  let seen: otp.Subject(Option(List(Int))) = otp.new_subject()
+  list.each(list.range(0, 20), fn(_) {
+    let _ = otp.spawn(fn() { otp.send(seen, slot.get()) })
+    Nil
+  })
+  loop _ in list.range(0, 20) {
+    assert otp.receive(seen, 5000) == Some(Some([1, 2, 3]))
+  }
+  assert slot.erase()
+}
+
+test "a value outlives the process that stored it" {
+  let slot: persistent.Slot(String) = persistent.slot("outlives")
+  let done: otp.Subject(Nil) = otp.new_subject()
+  let writer = otp.spawn(fn() {
+    slot.put("kept")
+    otp.send(done, Nil)
+  })
+  assert otp.receive(done, 5000) == Some(Nil)
+  otp.sleep(20)
+  assert !otp.is_alive(writer)
+  assert slot.get() == Some("kept")
+  assert slot.erase()
+}
+
+test "large values and functions are stored whole" {
+  let big: persistent.Slot(List(Int)) = persistent.slot("big")
+  big.put(list.range(0, 100000))
+  let assert Some(found) = big.get()
+  assert list.length(found) == 100000
+  assert big.erase()
+  let action: persistent.Slot(fn(Int) -> Int) = persistent.slot("action")
+  action.put(fn(value) { value * 2 })
+  let assert Some(double) = action.get()
+  assert double(21) == 42
+  assert action.erase()
+}

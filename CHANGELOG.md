@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Add `pooka/otp/atomics`: a shared 64-bit `Counter` with `get`, `set`, `add`, `add_get`, `exchange` and `compare_exchange`, safe to update from many processes at once.
+- Add `pooka/otp/persistent`: typed `Slot` values in persistent term storage, read without copying by every process on the node.
 
 ## 1.2.0 - 2026-11-22
 

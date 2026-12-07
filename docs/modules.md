@@ -150,3 +150,27 @@ main() {
 - Values wrap around past the 64-bit limits. A counter cannot be sent to another node.
 
 [Atomics API](module-pooka@otp@atomics.html)
+
+## Persistent values
+
+Use `pooka/otp/persistent` for a value that every process reads often and almost nothing writes: settings, compiled templates, lookup tables. Reading a slot copies nothing, however large the value. Writing is expensive, because every process on the node must check whether it still uses the old value.
+
+```pooka
+module main
+
+import pooka/otp/persistent
+
+main() {
+  let limits: persistent.Slot(List(Int)) = persistent.slot("limits")
+  limits.put([10, 100, 1000])
+  assert limits.get() == Some([10, 100, 1000])
+  assert limits.erase()
+  assert limits.get() == None
+}
+```
+
+- Store values at startup or after a reload, not on every request.
+- Each slot is a fresh identity. Create it once and pass it on; two slots with the same label never share a value.
+- A stored value outlives the process that stored it. Erase it when it is no longer needed.
+
+[Persistent API](module-pooka@otp@persistent.html)

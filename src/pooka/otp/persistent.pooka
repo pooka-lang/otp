@@ -1,0 +1,104 @@
+//// Values every process reads for free and almost nobody writes.
+////
+//// A slot holds one value in Erlang's persistent term storage. Reading it
+//// copies nothing, whatever its size, so it suits settings, compiled
+//// templates and lookup tables read on every request. Writing is expensive:
+//// replacing or erasing a value makes every process on the node check
+//// whether it still uses the old one. Write at startup or after a reload,
+//// never per request.
+////
+//// A slot is a fresh identity, like `otp.Key`: two slots never share a value,
+//// even with the same label. Create one at startup and pass it to whoever
+//// needs it. Unlike a key, the value stays after the process that stored it
+//// exits, until it is erased.
+////
+//// ```pooka
+//// import pooka/otp/persistent
+////
+//// let greeting: persistent.Slot(String) = persistent.slot("greeting")
+//// greeting.put("hello")
+//// assert greeting.get() == Some("hello")
+//// ```
+
+// SPDX-License-Identifier: Apache-2.0
+
+module persistent
+
+external _Ffi from erlang "pooka_otp_persistent" {
+  identity() -> _Identity
+
+  put(identity: _Identity, value: v) -> Nil
+
+  get(identity: _Identity) -> Option(v)
+
+  erase(identity: _Identity) -> Bool
+}
+
+class _Identity {}
+
+/// A place for one value of type `v`, readable from every process on the node.
+class Slot(v) {
+  /// The label given at creation, for logs and debugging only.
+  let label: String
+  let _identity: _Identity
+
+  new(label: String, identity: _Identity) {
+    self.label = label
+    self._identity = identity
+  }
+
+  /// Store `value`, replacing any value already there. Replacing is the
+  /// expensive operation this storage trades for free reads.
+  ///
+  /// ```pooka
+  /// import pooka/otp/persistent
+  ///
+  /// let limit: persistent.Slot(Int) = persistent.slot("limit")
+  /// limit.put(10)
+  /// limit.put(20)
+  /// assert limit.get() == Some(20)
+  /// ```
+  put(value: v) -> Nil {
+    _Ffi.put(_identity, value)
+  }
+
+  /// The stored value, or `None` before the first `put` and after `erase`.
+  ///
+  /// ```pooka
+  /// import pooka/otp/persistent
+  ///
+  /// let empty: persistent.Slot(Int) = persistent.slot("empty")
+  /// assert empty.get() == None
+  /// ```
+  get() -> Option(v) {
+    _Ffi.get(_identity)
+  }
+
+  /// Remove the value. Answers whether there was one.
+  ///
+  /// ```pooka
+  /// import pooka/otp/persistent
+  ///
+  /// let once: persistent.Slot(String) = persistent.slot("once")
+  /// once.put("x")
+  /// assert once.erase()
+  /// assert !once.erase()
+  /// ```
+  erase() -> Bool {
+    _Ffi.erase(_identity)
+  }
+}
+
+/// A fresh, empty slot. `label` names it in logs; it does not identify it.
+///
+/// ```pooka
+/// import pooka/otp/persistent
+///
+/// let first: persistent.Slot(Int) = persistent.slot("same")
+/// let second: persistent.Slot(Int) = persistent.slot("same")
+/// first.put(1)
+/// assert second.get() == None
+/// ```
+slot(label: String) -> Slot(v) {
+  Slot(label, _Ffi.identity())
+}
