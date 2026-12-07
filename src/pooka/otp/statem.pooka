@@ -3,16 +3,41 @@
 //// state timeout.
 ////
 //// ```pooka
+//// module main
+////
+//// import pooka/otp.{Subject}
 //// import pooka/otp/statem
 ////
-//// enum Door { Closed, Open }
-//// enum Message { Turn }
+//// enum Door {
+////   Closed,
+////   Open
+//// }
+////
+//// class Message {}
+////
+//// class Turn is Message {}
+////
+//// class Turns(reply: Subject(Int)) is Message
 ////
 //// handle(phase: Door, turns: Int, message: Message) -> statem.Step(Door, Int, Message) {
-////   match phase {
-////     Door.Closed -> statem.transition(Door.Open, turns + 1)
-////     Door.Open -> statem.transition(Door.Closed, turns + 1)
+////   match message {
+////     Turn -> match phase {
+////       Door.Closed -> statem.transition(Door.Open, turns + 1)
+////       Door.Open -> statem.transition(Door.Closed, turns + 1)
+////     }
+////     Turns(reply) -> {
+////       otp.send(reply, turns)
+////       statem.stay(turns)
+////     }
 ////   }
+//// }
+////
+//// main() {
+////   let assert Ok(door) = statem.start(statem.spec(fn(_) { Ok(#(Door.Closed, 0, [])) }, handle))
+////   statem.send(door, Turn())
+////   statem.send(door, Turn())
+////   assert statem.call(door, fn(reply) { Turns(reply) }, 1000) == Ok(2)
+////   statem.shutdown(door)
 //// }
 //// ```
 
