@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: Apache-2.0
+
+module group_test
+
+import pooka/list
+import pooka/otp
+import pooka/otp/group
+
+external _Peer from erlang "pooka_otp_distribution_test" {
+  with_peer(work: fn(Pid) -> a) -> a
+
+  create(peer: Pid, factory: fn() -> a) -> a
+}
+
+// Start a process that joins `topic` and forwards what it hears, then wait
+// until it has joined.
+_listener(
+  rooms: group.Group(String),
+  topic: String,
+  heard: otp.Subject(String),
+) -> Pid {
+  let ready: otp.Subject(Nil) = otp.new_subject()
+  let pid = otp.spawn(fn() {
+    group.join(rooms, topic)
+    otp.send(ready, Nil)
+    _forward(group.inbox(rooms), heard)
+  })
+  let assert Some(Nil) = otp.receive(ready, 5000)
+  pid
+}
+
+_forward(inbox: otp.Subject(String), heard: otp.Subject(String)) -> Nil {
+  otp.send(heard, otp.receive_forever(inbox))
+  _forward(inbox, heard)
+}
+
+// Poll until `check` holds, for at most two seconds.
+_eventually(check: fn() -> Bool) -> Bool {
+  _poll(check, 200)
+}
+
+_poll(check: fn() -> Bool, left: Int) -> Bool {
+  match check() {
+    True -> True
+    False -> match left {
+      0 -> False
+      _ -> {
+        otp.sleep(10)
+        _poll(check, left - 1)
+      }
+    }
+  }
+}
+
+test "a member receives what is broadcast to its topic" {
+  let rooms: group.Group(String) = group.new("rooms")
+  group.join(rooms, "lobby")
+  assert group.broadcast(rooms, "lobby", "hello") == 1
+  assert otp.receive(group.inbox(rooms), 1000) == Some("hello")
+  assert group.broadcast(rooms, "kitchen", "nobody") == 0
+  assert otp.receive(group.inbox(rooms), 50) == None
+  group.leave(rooms, "lobby")
+}
+
+test "joining twice is joining once, and leaving is quiet" {
+  let rooms: group.Group(String) = group.new("rooms")
+  group.join(rooms, "lobby")
+  group.join(rooms, "lobby")
+  assert group.count(rooms, "lobby") == 1
+  assert group.broadcast(rooms, "lobby", "once") == 1
+  assert otp.receive(group.inbox(rooms), 1000) == Some("once")
+  assert otp.receive(group.inbox(rooms), 50) == None
+  group.leave(rooms, "lobby")
+  group.leave(rooms, "lobby")
+  group.leave(rooms, "never joined")
+  assert group.count(rooms, "lobby") == 0
+  assert group.broadcast(rooms, "lobby", "gone") == 0
+}
+
+test "every topic of a group arrives in one inbox, in order" {
+  let news: group.Group(Int) = group.new("news")
+  group.join(news, "sport")
+  group.join(news, "weather")
+  let _ = group.broadcast(news, "sport", 1)
+  let _ = group.broadcast(news, "weather", 2)
+  let _ = group.broadcast(news, "sport", 3)
+  let inbox = group.inbox(news)
+  assert otp.receive(inbox, 1000) == Some(1)
+  assert otp.receive(inbox, 1000) == Some(2)
+  assert otp.receive(inbox, 1000) == Some(3)
+  assert list.sort(group.topics(news)) == ["sport", "weather"]
+  group.leave(news, "sport")
+  assert group.topics(news) == ["weather"]
+  group.leave(news, "weather")
+  assert group.topics(news) == []
+}
+
+test "groups with the same label are separate" {
+  let first: group.Group(String) = group.new("same")
+  let second: group.Group(String) = group.new("same")
+  group.join(first, "t")
+  assert group.broadcast(second, "t", "wrong group") == 0
+  assert group.count(second, "t") == 0
+  // A message for another group does not reach this group's inbox.
+  group.join(second, "t")
+  let _ = group.broadcast(second, "t", "second")
+  assert otp.receive(group.inbox(first), 50) == None
+  assert otp.receive(group.inbox(second), 1000) == Some("second")
+  group.leave(first, "t")
+  group.leave(second, "t")
+}
+
+test "many members each receive one copy" {
+  let rooms: group.Group(String) = group.new("crowd")
+  let heard: otp.Subject(String) = otp.new_subject()
+  let pids = list.map(list.range(0, 40), fn(_) {
+    _listener(rooms, "hall", heard)
+  })
+  assert group.count(rooms, "hall") == 40
+  assert list.sort(group.members(rooms, "hall")) == list.sort(pids)
+  assert group.local_members(rooms, "hall") == group.members(rooms, "hall")
+  assert group.broadcast(rooms, "hall", "welcome") == 40
+  loop _ in list.range(0, 40) {
+    assert otp.receive(heard, 5000) == Some("welcome")
+  }
+  assert otp.receive(heard, 50) == None
+  list.each(pids, otp.kill)
+}
+
+test "a process that exits leaves its topics" {
+  let rooms: group.Group(String) = group.new("leaving")
+  let heard: otp.Subject(String) = otp.new_subject()
+  let pid = _listener(rooms, "hall", heard)
+  assert group.count(rooms, "hall") == 1
+  otp.kill(pid)
+  assert _eventually(fn() { group.count(rooms, "hall") == 0 })
+  assert group.topics(rooms) == []
+}
+
+test "a bounded broadcast skips members that fell behind" {
+  let feed: group.Group(Int) = group.new("feed")
+  let ready: otp.Subject(Nil) = otp.new_subject()
+  // This member joins and never reads.
+  let sleeper = otp.spawn(fn() {
+    group.join(feed, "prices")
+    otp.send(ready, Nil)
+    otp.sleep_forever()
+  })
+  let assert Some(Nil) = otp.receive(ready, 5000)
+  loop index in list.range(0, 5) {
+    let delivery = group.broadcast_within(feed, "prices", index, 5)
+    assert delivery.sent == 1
+    assert delivery.slow == []
+  }
+  let full = group.broadcast_within(feed, "prices", 99, 5)
+  assert full.sent == 0
+  assert full.slow == [sleeper]
+  // The unbounded broadcast still sends.
+  assert group.broadcast(feed, "prices", 100) == 1
+  otp.kill(sleeper)
+}
+
+test "members on another node receive broadcasts" {
+  let rooms: group.Group(String) = group.new("cluster")
+  let heard: otp.Subject(String) = otp.new_subject()
+  _Peer.with_peer(fn(peer) {
+    let _ = _Peer.create(peer, fn() { _listener(rooms, "remote", heard) })
+    assert _eventually(fn() { group.count(rooms, "remote") == 1 })
+    assert group.local_members(rooms, "remote") == []
+    assert group.broadcast(rooms, "remote", "across") == 1
+    assert otp.receive(heard, 5000) == Some("across")
+  })
+}

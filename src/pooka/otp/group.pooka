@@ -1,0 +1,270 @@
+//// Send one message to every process that joined a topic, on this node or
+//// any connected one.
+////
+//// A `Group(m)` is a family of topics carrying messages of type `m`. Make it
+//// once at startup with `new` and pass it to whoever publishes or listens,
+//// like a `Name`. A process joins the topics it cares about and reads every
+//// topic of the group from one subject, `inbox`. A process that exits leaves
+//// its topics on its own.
+////
+//// Groups use OTP's `pg`. Each node starts the group service the first time
+//// it uses this module; members on another node are seen once that node has
+//// used it too.
+////
+//// ```pooka
+//// module main
+////
+//// import pooka/otp
+//// import pooka/otp/group
+////
+//// main() {
+////   let rooms: group.Group(String) = group.new("rooms")
+////   group.join(rooms, "lobby")
+////   assert group.broadcast(rooms, "lobby", "hello") == 1
+////   assert otp.receive(group.inbox(rooms), 1000) == Some("hello")
+//// }
+//// ```
+
+// SPDX-License-Identifier: Apache-2.0
+
+module group
+
+import pooka/otp
+
+external _Ffi from erlang "pooka_otp_group" {
+  identity() -> _Identity
+
+  join(identity: _Identity, topic: String) -> Nil
+
+  leave(identity: _Identity, topic: String) -> Nil
+
+  members(identity: _Identity, topic: String, local: Bool) -> List(Pid)
+
+  topics(identity: _Identity) -> List(String)
+
+  broadcast(
+    identity: _Identity,
+    topic: String,
+    message: m,
+    backlog: Int,
+  ) -> #(Int, List(Pid))
+}
+
+external _Subjects from erlang "pooka_otp_ffi" {
+  tagged_subject(
+    tag: _Identity,
+    create: fn(
+      fn(m) -> Nil,
+      fn(Int) -> Option(m),
+      fn() -> m,
+      fn() -> Option(Pid),
+      fn(Int, m) -> otp.Timer,
+      fn(Pid, m) -> Nil,
+    ) -> otp.Subject(m),
+    timer: fn(fn() -> Bool, fn() -> Option(Int)) -> otp.Timer,
+  ) -> otp.Subject(m)
+}
+
+class _Identity {}
+
+/// A family of topics carrying messages of type `m`.
+class Group(m) {
+  /// The label given at creation, for logs and debugging only.
+  let label: String
+  /// Opaque: identifies the group to the process-group service.
+  let identity: _Identity
+
+  new(label: String, identity: _Identity) {
+    self.label = label
+    self.identity = identity
+  }
+}
+
+/// How a bounded broadcast went: how many members it reached, and the local
+/// members it skipped because their mailboxes were too full.
+class Delivery(sent: Int, slow: List(Pid))
+
+/// A fresh group. Two groups never share members, even with the same label.
+///
+/// ```pooka
+/// module main
+///
+/// import pooka/otp/group
+///
+/// main() {
+///   let events: group.Group(Int) = group.new("events")
+///   assert events.label == "events"
+/// }
+/// ```
+new(label: String) -> Group(m) {
+  Group(label, _Ffi.identity())
+}
+
+/// Make the calling process a member of `topic`. Joining a topic twice is
+/// the same as joining once.
+///
+/// ```pooka
+/// module main
+///
+/// import pooka/otp/group
+///
+/// main() {
+///   let rooms: group.Group(String) = group.new("rooms")
+///   group.join(rooms, "lobby")
+///   group.join(rooms, "lobby")
+///   assert group.count(rooms, "lobby") == 1
+/// }
+/// ```
+join(group: Group(m), topic: String) -> Nil {
+  _Ffi.join(group.identity, topic)
+}
+
+/// Stop the calling process's membership of `topic`. Leaving a topic it never
+/// joined does nothing. Messages already delivered stay in its mailbox.
+///
+/// ```pooka
+/// module main
+///
+/// import pooka/otp/group
+///
+/// main() {
+///   let rooms: group.Group(String) = group.new("rooms")
+///   group.join(rooms, "lobby")
+///   group.leave(rooms, "lobby")
+///   assert group.count(rooms, "lobby") == 0
+/// }
+/// ```
+leave(group: Group(m), topic: String) -> Nil {
+  _Ffi.leave(group.identity, topic)
+}
+
+/// The calling process's subject for this group: every topic it joined in
+/// the group arrives here. Only the calling process can receive from it.
+///
+/// ```pooka
+/// module main
+///
+/// import pooka/otp
+/// import pooka/otp/group
+///
+/// main() {
+///   let news: group.Group(String) = group.new("news")
+///   group.join(news, "sport")
+///   group.join(news, "weather")
+///   let _ = group.broadcast(news, "weather", "rain")
+///   assert otp.receive(group.inbox(news), 1000) == Some("rain")
+/// }
+/// ```
+inbox(group: Group(m)) -> otp.Subject(m) {
+  _Subjects.tagged_subject(group.identity, otp.make_subject, otp.make_timer)
+}
+
+/// Send `message` to every member of `topic`, on every connected node, and
+/// answer how many it was sent to.
+///
+/// ```pooka
+/// module main
+///
+/// import pooka/otp/group
+///
+/// main() {
+///   let rooms: group.Group(String) = group.new("rooms")
+///   assert group.broadcast(rooms, "empty", "anyone?") == 0
+/// }
+/// ```
+broadcast(group: Group(m), topic: String, message: m) -> Int {
+  let #(sent, _) = _Ffi.broadcast(group.identity, topic, message, -1)
+  sent
+}
+
+/// `broadcast`, skipping each member on this node that already has `backlog`
+/// or more messages waiting. The skipped members are returned so you can
+/// decide what to do with them, such as stopping a client that fell behind.
+/// Members on other nodes are always sent to.
+///
+/// ```pooka
+/// module main
+///
+/// import pooka/otp/group
+///
+/// main() {
+///   let feed: group.Group(Int) = group.new("feed")
+///   group.join(feed, "prices")
+///   let delivery = group.broadcast_within(feed, "prices", 1, 1000)
+///   assert delivery.sent == 1
+///   assert delivery.slow == []
+/// }
+/// ```
+broadcast_within(
+  group: Group(m),
+  topic: String,
+  message: m,
+  backlog: Int,
+) -> Delivery {
+  let #(sent, slow) = _Ffi.broadcast(
+    group.identity,
+    topic,
+    message,
+    _at_least_zero(backlog),
+  )
+  Delivery(sent, slow)
+}
+
+/// The members of `topic` on every connected node.
+///
+/// ```pooka
+/// module main
+///
+/// import pooka/otp
+/// import pooka/otp/group
+///
+/// main() {
+///   let rooms: group.Group(String) = group.new("rooms")
+///   group.join(rooms, "lobby")
+///   assert group.members(rooms, "lobby") == [otp.me()]
+/// }
+/// ```
+members(group: Group(m), topic: String) -> List(Pid) {
+  _Ffi.members(group.identity, topic, False)
+}
+
+/// The members of `topic` on this node only.
+local_members(group: Group(m), topic: String) -> List(Pid) {
+  _Ffi.members(group.identity, topic, True)
+}
+
+/// How many processes, on every connected node, are members of `topic`.
+count(group: Group(m), topic: String) -> Int {
+  _length(members(group, topic), 0)
+}
+
+/// The topics of this group with at least one member, in no particular order.
+///
+/// ```pooka
+/// module main
+///
+/// import pooka/otp/group
+///
+/// main() {
+///   let rooms: group.Group(String) = group.new("rooms")
+///   group.join(rooms, "lobby")
+///   assert group.topics(rooms) == ["lobby"]
+/// }
+/// ```
+topics(group: Group(m)) -> List(String) {
+  _Ffi.topics(group.identity)
+}
+
+_length(items: List(a), total: Int) -> Int {
+  match items {
+    [_, ..rest] -> _length(rest, total + 1)
+    [] -> total
+  }
+}
+
+_at_least_zero(value: Int) -> Int {
+  match value < 0 {
+    True -> 0
+    False -> value
+  }
+}

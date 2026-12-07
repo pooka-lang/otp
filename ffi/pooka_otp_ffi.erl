@@ -4,7 +4,7 @@
 %%% An alias revokes the delivery address when a request finishes; a monitor
 %%% still reports failure. Neither tag is used as a Pooka class representation.
 -module(pooka_otp_ffi).
--export([me/0, identity/1, new_subject/2, cast_subject/3, call/6, new_key/1,
+-export([me/0, identity/1, new_subject/2, tagged_subject/3, cast_subject/3, call/6, new_key/1,
          spawn/1, spawn_link/1, is_alive/1, kill/1, sleep/1, sleep_forever/0,
          actor_pid/1, link_actor/1, set_log_level/1, reason_text/1, start_linked/1, new_monitor/3, link/1, unlink/1, mailbox_size/0, trap_exits/1, receive_exit/2]).
 
@@ -13,6 +13,10 @@ identity(Label) -> <<Label/binary, $#, (base64:encode(term_to_binary(make_ref())
 
 new_subject(Create, Timer) -> subject({mailbox, self(), make_ref()}, Create, Timer).
 cast_subject(Server, Create, Timer) -> subject({cast, Server}, Create, Timer).
+
+%% A mailbox subject for the calling process with a tag chosen elsewhere, so
+%% another module (process groups) can deliver to it by tag.
+tagged_subject(Tag, Create, Timer) -> subject({mailbox, self(), Tag}, Create, Timer).
 
 %% Each callback validates operations on the private native shape. Only the
 %% constructor callback makes the Pooka object, using the compiler's own layout.
