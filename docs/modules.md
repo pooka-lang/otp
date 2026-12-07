@@ -199,3 +199,28 @@ main() {
 - Groups use OTP's `pg`. Each node starts the service the first time it uses a group, and members on another node appear once that node has used it too.
 
 [Group API](module-pooka@otp@group.html)
+
+## Runtime information
+
+Use `pooka/otp/system` to read what the running BEAM knows about itself: its release, memory, load, processes and applications. Each call reads the current state once and returns plain values for a dashboard, a health check or a log line.
+
+```pooka
+module main
+
+import pooka/otp
+import pooka/otp/system
+
+main() {
+  let memory = system.memory()
+  let counts = system.counts()
+  assert memory.total == memory.processes + memory.system
+  assert counts.processes <= counts.process_limit
+  let assert Some(me) = system.process_info(otp.me())
+  echo #(system.release().otp, me.memory, system.load().run_queue)
+}
+```
+
+- `process_info` gives a process's name, memory, reductions, queue length, status and current function. It never shows the process's state, messages or arguments, and it answers `None` for a process on another node.
+- `application_version` and `private_directory` find installed applications by name, started or not. A name becomes an atom only once its `.app` file is found.
+
+[System API](module-pooka@otp@system.html)
