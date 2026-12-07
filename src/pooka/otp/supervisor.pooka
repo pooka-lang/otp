@@ -5,7 +5,23 @@
 //// Pooka actors, other supervisors, or anything with a start function.
 ////
 //// ```pooka
+//// module main
+////
+//// import pooka/otp/server
 //// import pooka/otp/supervisor.{Strategy}
+////
+//// clock() -> server.Spec(Int, Nil) {
+////   server.spec(fn(_) { Ok(0) }, fn(ticks: Int, tick: Nil) {
+////     let _ = tick
+////     server.next(ticks + 1)
+////   })
+//// }
+////
+//// archive() -> server.Spec(List(String), String) {
+////   server.spec(fn(_) { Ok([]) }, fn(entries: List(String), entry: String) {
+////     server.next([entry, ..entries])
+////   })
+//// }
 ////
 //// main() {
 ////   let children = [
@@ -15,6 +31,8 @@
 ////   let assert Ok(tree) = supervisor.start(
 ////     supervisor.spec(Strategy.OneForOne, children)
 ////   )
+////   assert supervisor.counts(tree).active == 2
+////   supervisor.shutdown(tree)
 //// }
 //// ```
 ////
@@ -133,19 +151,22 @@ statem(id: String, spec: machines.Spec(s, d, m)) -> Child {
 /// starts with fresh state.
 ///
 /// ```pooka
+/// module main
+///
 /// import pooka/otp.{Key}
-/// import pooka/otp/supervisor
+/// import pooka/otp/supervisor.{Strategy}
 ///
 /// actor Kettle {
 ///   var cups: Int = 0
 /// }
 ///
-/// kettle() -> Key(Kettle) {
-///   otp.key("kettle")
-/// }
-///
 /// main() {
-///   let child = supervisor.actor_child("kettle", kettle(), fn() { Kettle() })
+///   // Make the key once: every call to otp.key makes a new one.
+///   let kettle: Key(Kettle) = otp.key("kettle")
+///   let child = supervisor.actor_child("kettle", kettle, fn() { Kettle() })
+///   let assert Ok(tree) = supervisor.start(supervisor.spec(Strategy.OneForOne, [child]))
+///   let assert Some(_) = otp.get(kettle)
+///   supervisor.shutdown(tree)
 /// }
 /// ```
 actor_child(id: String, key: Key(a), start: fn() -> a) -> Child {

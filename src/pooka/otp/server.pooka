@@ -9,6 +9,8 @@
 ////   carry on with a new state, stop, or fail.
 ////
 //// ```pooka
+//// module main
+////
 //// import pooka/otp.{Subject}
 //// import pooka/otp/server.{Next}
 ////
@@ -371,8 +373,14 @@ _mapped(callback: Option(fn(s) -> Next(s))) -> Option(
 /// Yield to the configured continuation before reading another mailbox message.
 ///
 /// ```pooka
-/// // Pair with spec.on_continue(fn(state) { server.next(state + 1) }).
-/// server.continue_with(0)
+/// module main
+///
+/// import pooka/otp/server
+///
+/// main() {
+///   // Pair with spec.on_continue(fn(state) { server.next(state + 1) }).
+///   server.continue_with(0)
+/// }
 /// ```
 continue_with(state: s) -> Next(s) {
   Next(Some(state), True, "", Action.Continue, None)
@@ -394,14 +402,29 @@ next_with_timeout(state: s, milliseconds: Int) -> Next(s) {
 /// the server process; actor implementations retain ordinary actor-call semantics.
 ///
 /// ```pooka
-/// class Counter(initial: Int) with server.Handler(Int, Message) {
-///   init(inbox: Subject(Message)) -> Result(Int, String) { Ok(initial) }
-///   handle(state: Int, message: Message) -> server.Next(Int) {
-///     let _ = message
-///     server.next(state)
+/// module main
+///
+/// import pooka/otp.{Subject}
+/// import pooka/otp/server
+///
+/// class Counter(initial: Int) with server.Handler(Int, Subject(Int)) {
+///   init(inbox: Subject(Subject(Int))) -> Result(Int, String) {
+///     let _ = inbox
+///     Ok(initial)
+///   }
+///
+///   handle(state: Int, reply: Subject(Int)) -> server.Next(Int) {
+///     otp.send(reply, state)
+///     server.next(state + 1)
 ///   }
 /// }
-/// // server.start(server.from_handler(Counter(10)))
+///
+/// main() {
+///   let assert Ok(counter) = server.start(server.from_handler(Counter(10)))
+///   assert server.call(counter, fn(reply) { reply }, 1000) == Ok(10)
+///   assert server.call(counter, fn(reply) { reply }, 1000) == Ok(11)
+///   server.shutdown(counter)
+/// }
 /// ```
 interface Handler(state, msg) {
   init(inbox: Subject(msg)) -> Result(state, String)

@@ -2,7 +2,9 @@
 //// and stops as one piece.
 ////
 //// ```pooka
-//// import pooka/otp
+//// module main
+////
+//// import pooka/list
 //// import pooka/otp/application
 //// import pooka/otp/supervisor.{Strategy}
 ////
@@ -10,7 +12,9 @@
 ////   let assert Ok(_) = application.start("bakery", "Bread, on time", fn() {
 ////     supervisor.start(supervisor.spec(Strategy.OneForOne, []))
 ////   })
-////   otp.sleep_forever()
+////   assert list.contains(application.running(), "bakery")
+////   // A service keeps running here, for example with otp.sleep_forever().
+////   application.stop("bakery")
 //// }
 //// ```
 ////

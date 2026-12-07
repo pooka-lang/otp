@@ -4,12 +4,18 @@
 //// writes in one place. Use a public table when multiple processes must write.
 ////
 //// ```pooka
+//// module main
+////
 //// import pooka/otp/ets
 ////
 //// lookup_example() -> Result(List(String), String) {
 ////   let table = ets.create(ets.Kind.Set, ets.Access.Protected)?
 ////   let _ = ets.insert(table, 42, "the answer")?
 ////   ets.lookup(table, 42)
+//// }
+////
+//// main() {
+////   assert lookup_example() == Ok(["the answer"])
 //// }
 //// ```
 
