@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: Apache-2.0
+
+module dictionary_test
+
+import pooka/otp
+import pooka/otp/dictionary
+
+external _Test from erlang "pooka_otp_dictionary_test" {
+  on_crash(work: fn() -> a, after: fn() -> Nil) -> a
+}
+
+_on_crash(work: fn() -> a, after: fn() -> Nil) -> a {
+  _Test.on_crash(work, after)
+}
+
+test "an entry is empty until this process stores a value" {
+  let entry: dictionary.Entry(String) = dictionary.entry(
+    "dictionary_test/empty"
+  )
+  assert entry.label == "dictionary_test/empty"
+  assert entry.get() == None
+  assert entry.put("first") == None
+  assert entry.get() == Some("first")
+  assert entry.put("second") == Some("first")
+  assert entry.get() == Some("second")
+  assert entry.erase() == Some("second")
+  assert entry.get() == None
+  assert entry.erase() == None
+}
+
+test "entries with the same label share one value" {
+  let writer: dictionary.Entry(Int) = dictionary.entry("dictionary_test/shared")
+  let reader: dictionary.Entry(Int) = dictionary.entry("dictionary_test/shared")
+  let other: dictionary.Entry(Int) = dictionary.entry("dictionary_test/other")
+  let _ = writer.put(7)
+  assert reader.get() == Some(7)
+  assert other.get() == None
+  assert reader.erase() == Some(7)
+  assert writer.get() == None
+}
+
+test "each process sees only its own value" {
+  let entry: dictionary.Entry(Int) = dictionary.entry("dictionary_test/own")
+  let _ = entry.put(1)
+  let seen: otp.Subject(#(Option(Int), Option(Int))) = otp.new_subject()
+  let _ = otp.spawn(fn() {
+    let before = entry.get()
+    let _ = entry.put(2)
+    otp.send(seen, #(before, entry.get()))
+  })
+  assert otp.receive(seen, 1000) == Some(#(None, Some(2)))
+  assert entry.get() == Some(1)
+  let _ = entry.erase()
+}
+
+test "restore puts back a value or its absence" {
+  let entry: dictionary.Entry(String) = dictionary.entry(
+    "dictionary_test/restore"
+  )
+  let absent = entry.put("a")
+  let had_a = entry.put("b")
+  assert had_a == Some("a")
+  entry.restore(had_a)
+  assert entry.get() == Some("a")
+  entry.restore(absent)
+  assert entry.get() == None
+  let _ = entry.put("c")
+  let removed = entry.erase()
+  entry.restore(removed)
+  assert entry.get() == Some("c")
+  let _ = entry.erase()
+}
+
+test "None and nested options are stored as values" {
+  let entry: dictionary.Entry(Option(Int)) = dictionary.entry(
+    "dictionary_test/optional",
+  )
+  assert entry.put(None) == None
+  assert entry.get() == Some(None)
+  assert entry.put(Some(3)) == Some(None)
+  assert entry.get() == Some(Some(3))
+  assert entry.erase() == Some(Some(3))
+}
+
+test "scoped stores a value for the length of the work" {
+  let entry: dictionary.Entry(String) = dictionary.entry(
+    "dictionary_test/scoped"
+  )
+  let during = entry.scoped("inside", fn() { entry.get() })
+  assert during == Some("inside")
+  assert entry.get() == None
+  let _ = entry.put("outside")
+  let nested = entry.scoped("outer", fn() {
+    let inner = entry.scoped("inner", fn() { entry.get() })
+    #(inner, entry.get())
+  })
+  assert nested == #(Some("inner"), Some("outer"))
+  assert entry.get() == Some("outside")
+  let _ = entry.erase()
+}
+
+test "scoped work may change the value and it is still put back" {
+  let entry: dictionary.Entry(Int) = dictionary.entry("dictionary_test/changed")
+  let _ = entry.put(1)
+  let answer = entry.scoped(2, fn() {
+    let _ = entry.put(3)
+    let _ = entry.erase()
+    42
+  })
+  assert answer == 42
+  assert entry.get() == Some(1)
+  let _ = entry.erase()
+}
+
+test "scoped puts the value back when the work crashes" {
+  let entry: dictionary.Entry(String) = dictionary.entry(
+    "dictionary_test/crash"
+  )
+  let after: otp.Subject(Option(String)) = otp.new_subject()
+  let worker = otp.spawn(fn() {
+    let _ = entry.put("before")
+    _on_crash(
+      fn() { entry.scoped("during", fn() { panic as "the work failed" }) },
+      fn() { otp.send(after, entry.get()) },
+    )
+  })
+  let watch = otp.monitor(worker)
+  assert otp.receive(after, 1000) == Some(Some("before"))
+  let assert Some(_) = otp.wait_down(watch, 1000)
+}
+
+test "scoped puts the value back when the process is told to shut down" {
+  let entry: dictionary.Entry(Int) = dictionary.entry("dictionary_test/exit")
+  let after: otp.Subject(Option(Int)) = otp.new_subject()
+  let worker = otp.spawn(fn() {
+    _on_crash(fn() { entry.scoped(1, fn() { otp.shutdown() }) }, fn() {
+      otp.send(after, entry.get())
+    })
+  })
+  let watch = otp.monitor(worker)
+  assert otp.receive(after, 1000) == Some(None)
+  let assert Some(down) = otp.wait_down(watch, 1000)
+  assert down.reason == "shutdown"
+}
+
+test "labels never collide with other process dictionary keys" {
+  let entry: dictionary.Entry(String) = dictionary.entry(
+    "dictionary_test/apart"
+  )
+  let other_key: otp.Key(String) = otp.key("dictionary_test/apart")
+  otp.put(other_key, "key")
+  assert entry.get() == None
+  let _ = entry.put("entry")
+  assert otp.get(other_key) == Some("key")
+  assert entry.erase() == Some("entry")
+  otp.erase(other_key)
+}

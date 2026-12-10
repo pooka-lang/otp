@@ -1,0 +1,167 @@
+//// Values for the process that stores them, found by label.
+////
+//// An entry holds one value in the calling process's dictionary. Each process
+//// sees only its own value: another process reading the same entry finds its
+//// own, or nothing. Reading and writing are cheap and need no messages, which
+//// suits state about the work a process is doing now, such as the request it
+//// is handling.
+////
+//// Entries are found by label, so a module can reach its state without
+//// passing a value through every function in between. The compiler cannot
+//// check that every caller expects the same type: that is the caller's
+//// promise. Choose labels your module owns, give each label one type, and
+//// never build a label from outside input. Prefer passing values as
+//// arguments, or `otp.Key`, when you can.
+////
+//// ```pooka
+//// module main
+////
+//// import pooka/otp/dictionary
+////
+//// main() {
+////   let user: dictionary.Entry(String) = dictionary.entry("my_app/user")
+////   let answer = user.scoped("ada", fn() { user.get() })
+////   assert answer == Some("ada")
+////   assert user.get() == None
+//// }
+//// ```
+
+// SPDX-License-Identifier: Apache-2.0
+
+module dictionary
+
+external _Ffi from erlang "pooka_otp_dictionary" {
+  get(label: String) -> Option(v)
+
+  put(label: String, value: v) -> Option(v)
+
+  erase(label: String) -> Option(v)
+
+  restore(label: String, previous: Option(v)) -> Nil
+
+  scoped(label: String, value: v, work: fn() -> r) -> r
+}
+
+/// The value of type `v` under one label in each process's dictionary.
+class Entry(v) {
+  /// The label that finds this entry's value.
+  let label: String
+
+  new(label: String) {
+    self.label = label
+  }
+
+  /// This process's value, or `None` if it has not stored one.
+  ///
+  /// ```pooka
+  /// module main
+  ///
+  /// import pooka/otp/dictionary
+  ///
+  /// main() {
+  ///   let count: dictionary.Entry(Int) = dictionary.entry("my_app/count")
+  ///   assert count.get() == None
+  /// }
+  /// ```
+  get() -> Option(v) {
+    _Ffi.get(label)
+  }
+
+  /// Store `value` for this process. Answers the value it replaced, which
+  /// `restore` can put back.
+  ///
+  /// ```pooka
+  /// module main
+  ///
+  /// import pooka/otp/dictionary
+  ///
+  /// main() {
+  ///   let count: dictionary.Entry(Int) = dictionary.entry("my_app/count")
+  ///   assert count.put(1) == None
+  ///   assert count.put(2) == Some(1)
+  ///   assert count.get() == Some(2)
+  ///   let _ = count.erase()
+  /// }
+  /// ```
+  put(value: v) -> Option(v) {
+    _Ffi.put(label, value)
+  }
+
+  /// Remove this process's value. Answers the value removed.
+  ///
+  /// ```pooka
+  /// module main
+  ///
+  /// import pooka/otp/dictionary
+  ///
+  /// main() {
+  ///   let count: dictionary.Entry(Int) = dictionary.entry("my_app/count")
+  ///   let _ = count.put(5)
+  ///   assert count.erase() == Some(5)
+  ///   assert count.erase() == None
+  /// }
+  /// ```
+  erase() -> Option(v) {
+    _Ffi.erase(label)
+  }
+
+  /// Put back what `put` or `erase` answered: the old value, or no value.
+  ///
+  /// ```pooka
+  /// module main
+  ///
+  /// import pooka/otp/dictionary
+  ///
+  /// main() {
+  ///   let mode: dictionary.Entry(String) = dictionary.entry("my_app/mode")
+  ///   let previous = mode.put("strict")
+  ///   mode.restore(previous)
+  ///   assert mode.get() == None
+  /// }
+  /// ```
+  restore(previous: Option(v)) -> Nil {
+    _Ffi.restore(label, previous)
+  }
+
+  /// Run `work` with `value` stored, then put back whatever was there before,
+  /// also when `work` crashes. Calls nest: an inner `scoped` restores the outer
+  /// value.
+  ///
+  /// ```pooka
+  /// module main
+  ///
+  /// import pooka/otp/dictionary
+  ///
+  /// main() {
+  ///   let depth: dictionary.Entry(Int) = dictionary.entry("my_app/depth")
+  ///   let inner = depth.scoped(1, fn() {
+  ///     depth.scoped(2, fn() { depth.get() })
+  ///   })
+  ///   assert inner == Some(2)
+  ///   assert depth.get() == None
+  /// }
+  /// ```
+  scoped(value: v, work: fn() -> r) -> r {
+    _Ffi.scoped(label, value, work)
+  }
+}
+
+/// The entry under `label`. Every entry with the same label in one process
+/// reads and writes the same value.
+///
+/// ```pooka
+/// module main
+///
+/// import pooka/otp/dictionary
+///
+/// main() {
+///   let writer: dictionary.Entry(String) = dictionary.entry("my_app/locale")
+///   let _ = writer.put("fr")
+///   let reader: dictionary.Entry(String) = dictionary.entry("my_app/locale")
+///   assert reader.get() == Some("fr")
+///   let _ = reader.erase()
+/// }
+/// ```
+entry(label: String) -> Entry(v) {
+  Entry(label)
+}

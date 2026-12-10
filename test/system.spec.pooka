@@ -125,14 +125,21 @@ test "applications, versions and private directories" {
   assert system.private_directory("ok") == None
 }
 
+external _Atoms from erlang "pooka_otp_system_test" {
+  atom_exists(text: String) -> Bool
+}
+
+// The node's atom count moves while other tests load modules, so ask about
+// the names themselves: none of them may exist as an atom afterwards.
 test "unknown application names never create atoms" {
-  let before = system.counts().atoms
   loop index in list.range(0, 200) {
     let name = "pooka_otp_never_an_application_" + int.to_string(index)
     assert system.application_version(name) == None
     assert system.private_directory(name) == None
+    assert !_Atoms.atom_exists(name)
+    assert !_Atoms.atom_exists(name + ".app")
   }
-  assert system.counts().atoms - before < 50
+  assert _Atoms.atom_exists("kernel")
 }
 
 test "the script path, when there is one, is absolute" {

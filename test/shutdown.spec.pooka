@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//// Stopping processes with reason `shutdown`: the reason supervisors use for
+//// an orderly stop, carried over links without a crash report.
+
+module shutdown_test
+
+import pooka/otp
+
+test "shutdown ends the calling process with reason shutdown" {
+  let reached: otp.Subject(String) = otp.new_subject()
+  let worker = otp.spawn(fn() {
+    otp.send(reached, "before")
+    otp.shutdown()
+    otp.send(reached, "after")
+  })
+  let watch = otp.monitor(worker)
+  assert otp.receive(reached, 1000) == Some("before")
+  let assert Some(down) = otp.wait_down(watch, 1000)
+  assert down.pid == worker
+  assert down.reason == "shutdown"
+  assert otp.receive(reached, 50) == None
+}
+
+test "shutdown takes linked processes with it" {
+  let partner: otp.Subject(Pid) = otp.new_subject()
+  let worker = otp.spawn(fn() {
+    let linked = otp.spawn_link(fn() { otp.sleep_forever() })
+    otp.send(partner, linked)
+    otp.sleep(20)
+    otp.shutdown()
+  })
+  let assert Some(linked) = otp.receive(partner, 1000)
+  let watch_linked = otp.monitor(linked)
+  let watch_worker = otp.monitor(worker)
+  let assert Some(worker_down) = otp.wait_down(watch_worker, 1000)
+  assert worker_down.reason == "shutdown"
+  let assert Some(linked_down) = otp.wait_down(watch_linked, 1000)
+  assert linked_down.reason == "shutdown"
+}
+
+test "a trapping linked process receives the shutdown as a message" {
+  let exits: otp.Subject(Option(otp.ProcessDown)) = otp.new_subject()
+  let ready: otp.Subject(Pid) = otp.new_subject()
+  let watcher = otp.spawn(fn() {
+    let _ = otp.trap_exits(True)
+    let worker = otp.spawn_link(fn() {
+      otp.sleep(20)
+      otp.shutdown()
+    })
+    otp.send(ready, worker)
+    otp.send(exits, otp.receive_exit(1000))
+  })
+  let assert Some(worker) = otp.receive(ready, 1000)
+  let assert Some(Some(exit)) = otp.receive(exits, 2000)
+  assert exit.pid == worker
+  assert exit.reason == "shutdown"
+  otp.sleep(20)
+  assert !otp.is_alive(watcher)
+}
+
+test "stop ends another process with reason shutdown" {
+  let worker = otp.spawn(fn() { otp.sleep_forever() })
+  let watch = otp.monitor(worker)
+  otp.stop(worker)
+  let assert Some(down) = otp.wait_down(watch, 1000)
+  assert down.pid == worker
+  assert down.reason == "shutdown"
+}
+
+test "stop reaches linked processes as shutdown, unlike kill" {
+  let partner: otp.Subject(Pid) = otp.new_subject()
+  let stopped = otp.spawn(fn() {
+    otp.send(partner, otp.spawn_link(fn() { otp.sleep_forever() }))
+    otp.sleep_forever()
+  })
+  let assert Some(linked) = otp.receive(partner, 1000)
+  let watch = otp.monitor(linked)
+  otp.stop(stopped)
+  let assert Some(down) = otp.wait_down(watch, 1000)
+  assert down.reason == "shutdown"
+
+  let killed = otp.spawn(fn() {
+    otp.send(partner, otp.spawn_link(fn() { otp.sleep_forever() }))
+    otp.sleep_forever()
+  })
+  let assert Some(other) = otp.receive(partner, 1000)
+  let watch_other = otp.monitor(other)
+  otp.kill(killed)
+  let assert Some(killed_down) = otp.wait_down(watch_other, 1000)
+  assert killed_down.reason == "killed"
+}
+
+test "a process that traps exits may finish before stopping" {
+  let asked: otp.Subject(Option(otp.ProcessDown)) = otp.new_subject()
+  let ready: otp.Subject(Nil) = otp.new_subject()
+  let me = otp.me()
+  let worker = otp.spawn(fn() {
+    let _ = otp.trap_exits(True)
+    otp.send(ready, Nil)
+    otp.send(asked, otp.receive_exit(1000))
+  })
+  assert otp.receive(ready, 1000) == Some(Nil)
+  otp.stop(worker)
+  let assert Some(Some(request)) = otp.receive(asked, 1000)
+  assert request.pid == me
+  assert request.reason == "shutdown"
+  otp.sleep(20)
+  assert !otp.is_alive(worker)
+}

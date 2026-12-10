@@ -7,10 +7,14 @@
 //// whether it still uses the old one. Write at startup or after a reload,
 //// never per request.
 ////
-//// A slot is a fresh identity, like `otp.Key`: two slots never share a value,
-//// even with the same label. Create one at startup and pass it to whoever
-//// needs it. Unlike a key, the value stays after the process that stored it
-//// exits, until it is erased.
+//// A slot from `slot` is a fresh identity, like `otp.Key`: two slots never
+//// share a value, even with the same label. Create one at startup and pass it
+//// to whoever needs it. Unlike a key, the value stays after the process that
+//// stored it exits, until it is erased.
+////
+//// A slot from `named` is found by its label instead, for state a module keeps
+//// for the whole node without a place to hand a slot around. `once` fills
+//// either kind on first use.
 ////
 //// ```pooka
 //// module main
@@ -31,11 +35,15 @@ module persistent
 external _Ffi from erlang "pooka_otp_persistent" {
   identity() -> _Identity
 
+  named(label: String) -> _Identity
+
   put(identity: _Identity, value: v) -> Nil
 
   get(identity: _Identity) -> Option(v)
 
   erase(identity: _Identity) -> Bool
+
+  once(identity: _Identity, make: fn() -> v) -> v
 }
 
 class _Identity {}
@@ -103,6 +111,26 @@ class Slot(v) {
   erase() -> Bool {
     _Ffi.erase(_identity)
   }
+
+  /// The stored value, or the value `make` returns, stored first. Processes
+  /// that ask at the same time on an empty slot wait for one `make` and all
+  /// get its value. If `make` crashes, the crash reaches the caller and the
+  /// slot stays empty.
+  ///
+  /// ```pooka
+  /// module main
+  ///
+  /// import pooka/otp/persistent
+  ///
+  /// main() {
+  ///   let table: persistent.Slot(List(Int)) = persistent.slot("table")
+  ///   assert table.once(fn() { [1, 2, 3] }) == [1, 2, 3]
+  ///   assert table.once(fn() { [] }) == [1, 2, 3]
+  /// }
+  /// ```
+  once(make: fn() -> v) -> v {
+    _Ffi.once(_identity, make)
+  }
 }
 
 /// A fresh, empty slot. `label` names it in logs; it does not identify it.
@@ -121,4 +149,29 @@ class Slot(v) {
 /// ```
 slot(label: String) -> Slot(v) {
   Slot(label, _Ffi.identity())
+}
+
+/// The slot named `label`. Every call with the same label, from any process on
+/// the node, finds the same value.
+///
+/// The compiler cannot check that every caller expects the same type: that is
+/// the caller's promise. Choose labels a module owns, such as one starting
+/// with the package name, give each label a single type, and never build a
+/// label from outside input. Prefer `slot` when you can pass the slot around.
+///
+/// ```pooka
+/// module main
+///
+/// import pooka/otp/persistent
+///
+/// main() {
+///   let writer: persistent.Slot(String) = persistent.named("my_app/greeting")
+///   writer.put("hello")
+///   let reader: persistent.Slot(String) = persistent.named("my_app/greeting")
+///   assert reader.get() == Some("hello")
+///   assert reader.erase()
+/// }
+/// ```
+named(label: String) -> Slot(v) {
+  Slot(label, _Ffi.named(label))
 }

@@ -4,6 +4,7 @@ module persistent_test
 
 import pooka/list
 import pooka/otp
+import pooka/otp/atomics
 import pooka/otp/persistent
 
 test "a slot is empty until a value is stored" {
@@ -79,4 +80,120 @@ test "large values and functions are stored whole" {
   let assert Some(double) = action.get()
   assert double(21) == 42
   assert action.erase()
+}
+
+test "named slots with the same label share one value" {
+  let writer: persistent.Slot(String) = persistent.named(
+    "persistent_test/shared"
+  )
+  let reader: persistent.Slot(String) = persistent.named(
+    "persistent_test/shared"
+  )
+  let other: persistent.Slot(String) = persistent.named("persistent_test/other")
+  assert reader.label == "persistent_test/shared"
+  assert reader.get() == None
+  writer.put("hello")
+  assert reader.get() == Some("hello")
+  assert other.get() == None
+  assert reader.erase()
+  assert writer.get() == None
+}
+
+test "a named slot and a fresh slot with the same label stay apart" {
+  let named: persistent.Slot(Int) = persistent.named("persistent_test/apart")
+  let fresh: persistent.Slot(Int) = persistent.slot("persistent_test/apart")
+  named.put(1)
+  assert fresh.get() == None
+  fresh.put(2)
+  assert named.get() == Some(1)
+  assert named.erase()
+  assert fresh.erase()
+}
+
+test "a named value outlives the process that stored it" {
+  let done: otp.Subject(Nil) = otp.new_subject()
+  let worker = otp.spawn(fn() {
+    let slot: persistent.Slot(List(Int)) = persistent.named(
+      "persistent_test/outlives",
+    )
+    slot.put([1, 2, 3])
+    otp.send(done, Nil)
+  })
+  let watch = otp.monitor(worker)
+  assert otp.receive(done, 1000) == Some(Nil)
+  let assert Some(_) = otp.wait_down(watch, 1000)
+  let slot: persistent.Slot(List(Int)) = persistent.named(
+    "persistent_test/outlives",
+  )
+  assert slot.get() == Some([1, 2, 3])
+  assert slot.erase()
+}
+
+test "once stores the first value and keeps it" {
+  let slot: persistent.Slot(Int) = persistent.slot("once")
+  let made = atomics.counter()
+  assert slot.once(fn() {
+    made.add(1)
+    10
+  }) == 10
+  assert slot.once(fn() {
+    made.add(1)
+    20
+  }) == 10
+  assert slot.get() == Some(10)
+  assert made.get() == 1
+  assert slot.erase()
+}
+
+test "once leaves an existing value alone" {
+  let slot: persistent.Slot(String) = persistent.named(
+    "persistent_test/existing"
+  )
+  slot.put("set")
+  assert slot.once(fn() { "made" }) == "set"
+  assert slot.get() == Some("set")
+  assert slot.erase()
+  assert slot.once(fn() { "made" }) == "made"
+  assert slot.erase()
+}
+
+test "concurrent first callers of once share one value" {
+  let slot: persistent.Slot(Int) = persistent.named("persistent_test/race")
+  let made = atomics.counter()
+  let answers: otp.Subject(Int) = otp.new_subject()
+  list.each(list.range(0, 25), fn(index) {
+    let _ = otp.spawn(fn() {
+      let value = slot.once(fn() {
+        made.add(1)
+        otp.sleep(20)
+        100 + index
+      })
+      otp.send(answers, value)
+    })
+    Nil
+  })
+  let received = list.map(list.range(0, 25), fn(_) {
+    otp.receive(answers, 2000)
+  })
+  let assert [Some(first), ..] = received
+  assert list.all(received, fn(answer) { answer == Some(first) })
+  assert made.get() == 1
+  assert slot.get() == Some(first)
+  assert slot.erase()
+}
+
+test "a crashing once leaves the slot empty and unlocked" {
+  let slot: persistent.Slot(String) = persistent.named("persistent_test/crash")
+  let worker = otp.spawn(fn() {
+    let _ = slot.once(fn() { panic as "could not make the value" })
+    Nil
+  })
+  let watch = otp.monitor(worker)
+  let assert Some(down) = otp.wait_down(watch, 1000)
+  assert down.reason != "normal"
+  assert slot.get() == None
+  let result: otp.Subject(String) = otp.new_subject()
+  let _ = otp.spawn(fn() { otp.send(result, slot.once(fn() { "second try" })) })
+  assert otp.receive(result, 1000) == Some("second try")
+  assert slot.erase()
 }
