@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0 - 2026-12-10
 
 - Add `pooka/otp/dictionary`: typed `Entry` values in the calling process's dictionary, found by label, with `get`, `put` and `erase` that answer the replaced value, `restore`, and `scoped`, which puts the previous value back even when the work crashes or the process exits. Labels never become atoms and never meet other dictionary keys.
 - Add `persistent.named`, a slot found by its label from any process on the node, and `Slot.once`, which returns the stored value or makes and stores it under a node-local lock, so concurrent first callers run `make` once. A crashing `make` leaves the slot empty and unlocked.
