@@ -119,6 +119,10 @@ external _Ffi from erlang "pooka_otp_ffi" {
 
   kill(pid: Pid) -> Nil
 
+  stop(pid: Pid) -> Nil
+
+  shutdown() -> Nil
+
   sleep(milliseconds: Int) -> Nil
 
   sleep_forever() -> Nil
@@ -151,6 +155,48 @@ is_alive(pid: Pid) -> Bool {
 /// Stop a process without giving it an opportunity to run cleanup.
 kill(pid: Pid) -> Nil {
   _Ffi.kill(pid)
+}
+
+/// Ask a process to stop with reason `shutdown`, the reason supervisors use
+/// for an orderly stop. Linked processes stop with it, and nothing logs a crash
+/// report. A process that traps exits receives the request as a message and
+/// may finish its work first.
+///
+/// ```pooka
+/// module main
+///
+/// import pooka/otp
+///
+/// main() {
+///   let worker = otp.spawn(fn() { otp.sleep_forever() })
+///   let watch = otp.monitor(worker)
+///   otp.stop(worker)
+///   let assert Some(stopped) = otp.wait_down(watch, 1000)
+///   assert stopped.reason == "shutdown"
+/// }
+/// ```
+stop(pid: Pid) -> Nil {
+  _Ffi.stop(pid)
+}
+
+/// End the calling process now with reason `shutdown`. Linked processes stop
+/// with it, and nothing logs a crash report. It does not return; work
+/// wrapped in `cleanup.always` still runs its cleanup.
+///
+/// ```pooka
+/// module main
+///
+/// import pooka/otp
+///
+/// main() {
+///   let worker = otp.spawn(fn() { otp.shutdown() })
+///   let watch = otp.monitor(worker)
+///   let assert Some(stopped) = otp.wait_down(watch, 1000)
+///   assert stopped.reason == "shutdown"
+/// }
+/// ```
+shutdown() -> Nil {
+  _Ffi.shutdown()
 }
 
 /// Sleep for a nonnegative millisecond duration; negative values clamp to zero.

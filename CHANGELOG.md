@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Add `pooka/otp/dictionary`: typed `Entry` values in the calling process's dictionary, found by label, with `get`, `put` and `erase` that answer the replaced value, `restore`, and `scoped`, which puts the previous value back even when the work crashes or the process exits. Labels never become atoms and never meet other dictionary keys.
+- Add `persistent.named`, a slot found by its label from any process on the node, and `Slot.once`, which returns the stored value or makes and stores it under a node-local lock, so concurrent first callers run `make` once. A crashing `make` leaves the slot empty and unlocked.
+- Add `otp.stop`, which ends a process with reason `shutdown`, and `otp.shutdown`, which ends the calling process with it. Linked processes stop with the same reason and no crash report is logged.
+
 ## 1.3.0 - 2026-12-07
 
 - Add `pooka/otp/atomics`: a shared 64-bit `Counter` with `get`, `set`, `add`, `add_get`, `exchange` and `compare_exchange`, safe to update from many processes at once.

@@ -18,6 +18,7 @@ main() {
 
 - Use `call` when you need a reply. Its request builder receives a reply subject, and the caller gets a typed timeout or process-down error if the request fails. Late replies after a timeout are dropped.
 - Use `schedule` when you need a timer handle to cancel a delayed message. Use `send_after` when you can leave the message scheduled.
+- Use `stop` to end a process with reason `shutdown`, or `shutdown` to end the calling one. Supervisors use this reason for an orderly stop, so linked processes stop with it and nothing logs a crash report. `kill` cannot be trapped and reaches linked processes as `killed`.
 - Use `monitor` and `wait_down` when you need to observe another process exiting. A monitor reports the exit without linking the lifetimes of the two processes.
 - Create each typed `Name` or `Key` once and retain it across worker restarts. Making another with the same label creates a fresh identity. Values stored under a key are reclaimed when the key's creator exits.
 
@@ -170,10 +171,35 @@ main() {
 ```
 
 - Store values at startup or after a reload, not on every request.
-- Each slot is a fresh identity. Create it once and pass it on; two slots with the same label never share a value.
+- Each slot from `slot` is a fresh identity. Create it once and pass it on; two slots with the same label never share a value.
+- When there is no place to pass a slot around, `named` finds a slot by its label instead. Every caller must expect the same type, which the compiler cannot check, so use labels your module owns and never build one from outside input.
+- `once` returns the stored value or makes and stores it. Concurrent first callers wait for a single `make` and all get its value.
 - A stored value outlives the process that stored it. Erase it when it is no longer needed.
 
 [Persistent API](module-pooka@otp@persistent.html)
+
+## Process dictionary entries
+
+Use `pooka/otp/dictionary` for state about the work one process is doing now, such as the request it is handling, when passing it through every function in between is impractical. Each process sees only its own value.
+
+```pooka
+module main
+
+import pooka/otp/dictionary
+
+main() {
+  let request: dictionary.Entry(String) = dictionary.entry("my_app/request")
+  let seen = request.scoped("GET /", fn() { request.get() })
+  assert seen == Some("GET /")
+  assert request.get() == None
+}
+```
+
+- `put` and `erase` answer the value they replaced, and `restore` puts it back.
+- `scoped` stores a value while some work runs and puts the previous one back afterwards, also when the work crashes. This matters when a process is reused for more than one piece of work.
+- Entries are found by label, like named persistent slots: give each label one type, and prefer arguments or `otp.Key` when you can.
+
+[Dictionary API](module-pooka@otp@dictionary.html)
 
 ## Process groups
 

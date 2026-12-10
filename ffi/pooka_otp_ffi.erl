@@ -5,7 +5,7 @@
 %%% still reports failure. Neither tag is used as a Pooka class representation.
 -module(pooka_otp_ffi).
 -export([me/0, identity/1, new_subject/2, tagged_subject/3, cast_subject/3, call/6, new_key/1,
-         spawn/1, spawn_link/1, is_alive/1, kill/1, sleep/1, sleep_forever/0,
+         spawn/1, spawn_link/1, is_alive/1, kill/1, stop/1, shutdown/0, sleep/1, sleep_forever/0,
          actor_pid/1, link_actor/1, set_log_level/1, reason_text/1, start_linked/1, new_monitor/3, link/1, unlink/1, mailbox_size/0, trap_exits/1, receive_exit/2]).
 
 me() -> self().
@@ -144,6 +144,12 @@ spawn(Fun) -> erlang:spawn(Fun).
 spawn_link(Fun) -> erlang:spawn_link(Fun).
 is_alive(Pid) -> erlang:is_process_alive(Pid).
 kill(Pid) -> exit(Pid, kill), nil.
+
+%% The reason supervisors use for an orderly stop: links carry it without a
+%% crash report, and a trapping process sees it as an 'EXIT' message.
+stop(Pid) -> exit(Pid, shutdown), nil.
+
+shutdown() -> exit(shutdown).
 
 sleep(Milliseconds) -> timer:sleep(max(Milliseconds, 0)), nil.
 sleep_forever() -> receive after infinity -> nil end.
